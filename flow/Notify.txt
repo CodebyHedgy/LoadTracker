@@ -1,0 +1,8 @@
+# Notify subflow
+# Input: set the global variable NotifyText before calling this subflow (PAD subflows take no parameters).
+# Replace the placeholder address with the account shown in the classic Outlook folder pane.
+
+Outlook.Launch Instance=> OutlookInstance
+Outlook.SendEmailThroughOutlook.SendEmail Instance: OutlookInstance Account: $'''you@example.com''' SendTo: $'''you@example.com''' Subject: $'''LoadTracker''' Body: NotifyText IsBodyHtml: False IsDraft: False
+
+# Close Outlook is deliberately omitted: it would close the user's own Outlook window.

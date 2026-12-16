@@ -1,0 +1,159 @@
+SET BaseFolder TO $'''C:\\Users\\<user>\\Desktop\\PowerAutomate\\LoadTracker'''
+SET TrkOpen TO False
+SET TmsOpen TO False
+SET MacroOpen TO False
+SET TmsName TO $'''%''%'''
+BLOCK 'Main block'
+ON BLOCK ERROR all
+GOTO ErrorHandler
+END
+    SET TmsPath TO $'''%''%'''
+    SET StepName TO $'''Find files'''
+    Folder.GetFiles Folder: $'''%BaseFolder%\\Incoming''' FileFilter: $'''tms_export*.xlsx''' IncludeSubfolders: False FailOnAccessDenied: True SortBy1: Folder.SortBy.LastModified SortDescending1: True SortBy2: Folder.SortBy.NoSort SortDescending2: False SortBy3: Folder.SortBy.NoSort SortDescending3: False Files=> TmsFiles
+    LOOP FOREACH CurrentFile IN TmsFiles
+        IF NotContains(CurrentFile.Name, $'''Formatted''', True) THEN
+            SET TmsPath TO CurrentFile.FullName
+            SET TmsName TO CurrentFile.Name
+            EXIT LOOP
+        END
+    END
+    IF IsEmpty(TmsPath) THEN
+        SET NotifyText TO $'''LoadTracker stopped. No TMS file found in Incoming.'''
+        CALL Notify
+        EXIT Code: 0
+    END
+    Folder.GetFiles Folder: $'''%BaseFolder%\\Incoming''' FileFilter: $'''tracking_export*.xlsx''' IncludeSubfolders: False FailOnAccessDenied: True SortBy1: Folder.SortBy.LastModified SortDescending1: True SortBy2: Folder.SortBy.NoSort SortDescending2: False SortBy3: Folder.SortBy.NoSort SortDescending3: False Files=> TrkFiles
+    IF TrkFiles.Count = 0 THEN
+        WAIT 30
+        Folder.GetFiles Folder: $'''%BaseFolder%\\Incoming''' FileFilter: $'''tracking_export*.xlsx''' IncludeSubfolders: False FailOnAccessDenied: True SortBy1: Folder.SortBy.LastModified SortDescending1: True SortBy2: Folder.SortBy.NoSort SortDescending2: False SortBy3: Folder.SortBy.NoSort SortDescending3: False Files=> TrkFiles
+    END
+    IF TrkFiles.Count = 0 THEN
+        SET NotifyText TO $'''LoadTracker stopped. No tracking file found in Incoming after 30 seconds. TMS file left in Incoming: %TmsName%'''
+        CALL Notify
+        EXIT Code: 0
+    END
+    SET TrkPath TO TrkFiles[0].FullName
+    SET TrkName TO TrkFiles[0].Name
+    SET StepName TO $'''Read tracking file'''
+    Excel.LaunchExcel.LaunchAndOpenUnderExistingProcess Path: TrkPath Visible: False ReadOnly: True UseMachineLocale: False Instance=> TrkExcel
+    SET TrkOpen TO True
+    Excel.SetActiveWorksheet.ActivateWorksheetByName Instance: TrkExcel Name: $'''Tracking'''
+    Excel.ReadFromExcel.ReadAllCells Instance: TrkExcel GetCellContentsMode: Excel.GetCellContentsMode.TypedValues FirstLineIsHeader: True RangeValue=> TrkData
+    Excel.CloseExcel.Close Instance: TrkExcel
+    SET TrkOpen TO False
+    SET StepName TO $'''Copy TMS file to Processed'''
+    File.Copy Files: TmsPath Destination: $'''%BaseFolder%\\Processed''' IfFileExists: File.IfExists.Overwrite CopiedFiles=> CopiedFiles
+    SET StepName TO $'''Open macro workbook'''
+    Excel.LaunchExcel.LaunchAndOpenUnderExistingProcess Path: $'''%BaseFolder%\\Macros\\TMSformatter_Macroworkbook.xlsm''' Visible: True ReadOnly: True UseMachineLocale: False Instance=> MacroExcel
+    SET MacroOpen TO True
+    SET StepName TO $'''Open TMS file'''
+    Excel.LaunchExcel.LaunchAndOpenUnderExistingProcess Path: TmsPath Visible: True ReadOnly: False UseMachineLocale: False Instance=> TmsExcel
+    SET TmsOpen TO True
+    SET StepName TO $'''Run Formatter macro'''
+    Excel.RunMacro Instance: TmsExcel Macro: $'''\'TMSformatter_Macroworkbook.xlsm\'!FormatTMSExport'''
+    SET StepName TO $'''Read formatted TMS data'''
+    Excel.ReadFromExcel.ReadAllCells Instance: TmsExcel GetCellContentsMode: Excel.GetCellContentsMode.PlainText FirstLineIsHeader: True RangeValue=> TmsData
+    SET StepName TO $'''Build location text'''
+    SET LocTable TO { ^['Current location'] }
+    LOOP FOREACH TmsRow IN TmsData
+        SET LoadKey TO TmsRow['LoadNumber']
+        Text.Trim Text: LoadKey TrimOption: Text.TrimOption.Both TrimmedText=> LoadKey
+        Variables.FindOrReplaceInDataTable.FindItemInDataTableByColumnIndex DataTable: TrkData AllMatches: True ValueToFind: LoadKey MatchCase: False MatchEntireCellContents: True ColumnNameOrIndex: $'''LoadNumber''' DataTableMatches=> Matches
+        IF Matches.RowsCount = 0 THEN
+            SET LocText TO $'''Not tracking'''
+        ELSE
+            SET BestRow TO Matches[0]['Row']
+            Text.ToNumber Text: BestRow Number=> BestRow
+            LOOP FOREACH MatchRow IN Matches
+                SET CandRow TO MatchRow['Row']
+                Text.ToNumber Text: CandRow Number=> CandRow
+                IF TrkData[CandRow]['LastUpdate'] > TrkData[BestRow]['LastUpdate'] THEN
+                    SET BestRow TO CandRow
+                END
+            END
+            SET Lead TO $'''In'''
+            SET NoPlace TO $'''Location unknown'''
+            SET City TO TrkData[BestRow]['LastCity']
+            SET State TO TrkData[BestRow]['LastState']
+            SET Tz TO TrkData[BestRow]['Time zone']
+            SET WhenValue TO TrkData[BestRow]['LastUpdate']
+            IF Contains(TrkData[BestRow]['TrackingStatus'], $'''Delivered''', True) THEN
+                SET Lead TO $'''Delivered in'''
+                SET NoPlace TO $'''Delivered'''
+                IF IsNotEmpty(TrkData[BestRow]['DeliveredTime']) THEN
+                    SET WhenValue TO TrkData[BestRow]['DeliveredTime']
+                END
+            END
+            SET Place TO City
+            IF IsNotEmpty(State) THEN
+                IF IsNotEmpty(Place) THEN
+                    SET Place TO $'''%Place%, %State%'''
+                ELSE
+                    SET Place TO State
+                END
+            END
+            SET AsOf TO $'''%''%'''
+            IF IsNotEmpty(WhenValue) THEN
+                Text.ConvertDateTimeToText.FromCustomDateTime DateTime: WhenValue CustomFormat: $'''MM/dd HH:mm''' Result=> DateText
+                SET AsOf TO $''' as of %DateText%'''
+            END
+            SET TzPart TO $'''%''%'''
+            IF IsNotEmpty(Tz) THEN
+                SET TzPart TO ' ' + Tz
+            END
+            IF IsNotEmpty(Place) THEN
+                SET LocText TO $'''%Lead% %Place%%AsOf%%TzPart%'''
+            ELSE IF IsEmpty(AsOf) THEN
+                SET LocText TO $'''Not tracking'''
+            ELSE
+                SET LocText TO $'''%NoPlace%%AsOf%%TzPart%'''
+            END
+        END
+        Variables.AddRowToDataTable.AppendRowToDataTable DataTable: LocTable RowToAdd: [LocText]
+    END
+    SET StepName TO $'''Write to Excel'''
+    Excel.WriteToExcel.WriteCell Instance: TmsExcel Value: LocTable Column: $'''B''' Row: 2
+    SET StepName TO $'''Save output file'''
+    DateTime.GetCurrentDateTime.Local DateTimeFormat: DateTime.DateTimeFormat.DateAndTime CurrentDateTime=> CurrentDateTime
+    Text.ConvertDateTimeToText.FromCustomDateTime DateTime: CurrentDateTime CustomFormat: $'''MM_dd_yy''' Result=> RunDate
+    Folder.GetFiles Folder: $'''%BaseFolder%\\Output''' FileFilter: $'''tms_export_Formatted_%RunDate%*.xlsx''' IncludeSubfolders: False FailOnAccessDenied: True SortBy1: Folder.SortBy.NoSort SortDescending1: False SortBy2: Folder.SortBy.NoSort SortDescending2: False SortBy3: Folder.SortBy.NoSort SortDescending3: False Files=> OutFiles
+    IF OutFiles.Count = 0 THEN
+        SET OutName TO $'''tms_export_Formatted_%RunDate%.xlsx'''
+    ELSE
+        SET OutName TO $'''tms_export_Formatted_%RunDate%_v%OutFiles.Count + 1%.xlsx'''
+    END
+    Excel.CloseExcel.CloseAndSaveAs Instance: TmsExcel DocumentFormat: Excel.ExcelFormat.FromExtension DocumentPath: $'''%BaseFolder%\\Output\\%OutName%'''
+    SET TmsOpen TO False
+    Excel.CloseExcel.Close Instance: MacroExcel
+    SET MacroOpen TO False
+    SET StepName TO $'''Move files'''
+    File.Delete Files: TmsPath
+    File.Move Files: TrkPath Destination: $'''%BaseFolder%\\Processed''' IfFileExists: File.IfExists.Overwrite MovedFiles=> MovedFiles
+    SET NotifyText TO $'''Process complete'''
+    CALL Notify
+END
+EXIT Code: 0
+LABEL ErrorHandler
+ERROR => LastError Reset: True
+Text.Replace.ReplaceTextWithRegex Text: LastError.Message TextToFind: $'''\\s+''' IgnoreCase: False ReplaceWith: $'''%' '%''' ActivateEscapeSequences: False Result=> ErrText
+SET NotifyText TO $'''LoadTracker FAILED. File: %TmsName% - Step: %StepName% - Error: %ErrText%'''
+CALL Notify
+IF TrkOpen = True THEN
+    Excel.CloseExcel.Close Instance: TrkExcel
+    ON ERROR
+
+    END
+END
+IF TmsOpen = True THEN
+    Excel.CloseExcel.Close Instance: TmsExcel
+    ON ERROR
+
+    END
+END
+IF MacroOpen = True THEN
+    Excel.CloseExcel.Close Instance: MacroExcel
+    ON ERROR
+
+    END
+END
+EXIT Code: 0 ErrorMessage: NotifyText
