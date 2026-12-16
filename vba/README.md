@@ -1,6 +1,6 @@
 # VBA
 
-`Formatter.bas` holds the `FormatTMSExport` procedure from `TMSformatter_Macroworkbook.xlsm`.
+`TMS_ExportFormatter.bas` holds the `FormatTMSExport` procedure from `TMSformatter_Macroworkbook.xlsm`.
 
 It formats the TMS export on the active sheet:
 
@@ -14,4 +14,4 @@ It formats the TMS export on the active sheet:
 
 The pickup window is fixed for the demo data (12/15/26 00:00 to 12/16/26 08:00). For daily use, set `pickupStart = Date` and `pickupEnd = Date + 1 + TimeSerial(8, 0, 0)`.
 
-To export the module: open the VBA editor (Alt+F11), right-click module **Formatter**, choose **Export File**, and save it here as `Formatter.bas`.
+To export the module: open the VBA editor (Alt+F11), right-click module **Formatter**, choose **Export File**, and save it here.

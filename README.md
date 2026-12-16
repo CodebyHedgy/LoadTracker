@@ -112,7 +112,7 @@ The `.txt` files are the code PAD shows when actions are copied from the designe
 
 1. Install Power Automate Desktop and use classic Outlook (the PAD Outlook actions do not support the new Outlook).
 2. Create the folder layout above and add `Macros` as an Excel Trusted Location.
-3. Import `vba/Formatter.bas` into `TMSformatter_Macroworkbook.xlsm`.
+3. Import `vba/TMS_ExportFormatter.bas` into `TMSformatter_Macroworkbook.xlsm`.
 4. Build the `Main` and `Notify` subflows using `flow/*.txt` as the reference. Set `BaseFolder` to your folder, and the Outlook account and recipient in `Notify`.
 5. Put the sample files in `Incoming` and click **Run**.
 
